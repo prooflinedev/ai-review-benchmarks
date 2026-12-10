@@ -1,6 +1,18 @@
 # Review cases
 
-Each directory contains a proposed PR title, description, and patch against the same application baseline. Cases 04, 05, and 06 also contain an optional deployment snapshot. If you supply a snapshot to a reviewer, give its comparison partner the same snapshot and record that choice.
+Each directory contains a proposed PR title, description, and patch against the same application baseline. Cases 04, 05, and 06 must include `evidence.md` to pass integrity validation; supplying the deployment snapshot it describes to reviewers remains optional. If you supply a snapshot to a reviewer, give its comparison partner the same snapshot and record that choice.
+
+## Validate the case bundles
+
+From the repository root, run:
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+The check requires cases `01` through `08`, verifies their required files (including `evidence.md` for cases 04–06), checks the bundled baseline fixture against its SHA-256 checksums, and checks that every patch applies to a temporary copy of that fixture. The fixture is pinned to app-only baseline commit `9b5ac64ab0d3ba414c5edec1e64fcdf8b3b19a1a`; the test does not require the `pilot/base` branch or a network connection.
+
+This verifies the local case inputs and patch applicability only. It does not run reviewers, judge findings, validate deployment evidence, or establish that a reviewer received isolated inputs.
 
 | Case | Proposed change | Reference PR |
 | --- | --- | --- |
