@@ -29,10 +29,41 @@ class CaseValidationError(Exception):
 
 def _validate_baseline(baseline_root: Path) -> list[str]:
     errors = []
+    expected_files = set(BASELINE_SHA256)
+    expected_directories = {""}
+    for relative_path in expected_files:
+        expected_directories.update(str(parent) for parent in Path(relative_path).parents if str(parent) != ".")
+
+    if baseline_root.is_symlink():
+        return ["baseline fixture root must not be a symlink"]
+    if not baseline_root.is_dir():
+        return ["baseline fixture root is missing or is not a directory"]
+
+    actual_files = set()
+    actual_directories = {""}
+    for path in baseline_root.rglob("*"):
+        relative_path = path.relative_to(baseline_root).as_posix()
+        if path.is_symlink():
+            errors.append(f"baseline fixture contains symlink {relative_path}")
+        elif path.is_dir():
+            actual_directories.add(relative_path)
+        elif path.is_file():
+            actual_files.add(relative_path)
+        else:
+            errors.append(f"baseline fixture contains unsupported entry {relative_path}")
+
+    for relative_path in sorted(expected_directories - actual_directories):
+        errors.append(f"baseline fixture is missing directory {relative_path}")
+    for relative_path in sorted(actual_directories - expected_directories):
+        errors.append(f"baseline fixture contains unexpected directory {relative_path}")
+    for relative_path in sorted(expected_files - actual_files):
+        errors.append(f"baseline fixture is missing {relative_path}")
+    for relative_path in sorted(actual_files - expected_files):
+        errors.append(f"baseline fixture contains unexpected file {relative_path}")
+
     for relative_path, expected_digest in BASELINE_SHA256.items():
         path = baseline_root / relative_path
-        if not path.is_file():
-            errors.append(f"baseline fixture is missing {relative_path}")
+        if path.is_symlink() or not path.is_file():
             continue
         actual_digest = hashlib.sha256(path.read_bytes()).hexdigest()
         if actual_digest != expected_digest:
@@ -45,9 +76,17 @@ def _validate_baseline(baseline_root: Path) -> list[str]:
 
 def apply_case_patch(case_id: str, patch_path: Path, baseline_root: Path) -> None:
     """Apply one patch to a disposable copy of the pinned baseline."""
+    errors = _validate_baseline(baseline_root)
+    if errors:
+        raise CaseValidationError("Invalid baseline fixture:\n- " + "\n- ".join(errors))
+
     with tempfile.TemporaryDirectory(prefix=f"case-{case_id}-") as temporary:
         working_tree = Path(temporary)
-        shutil.copytree(baseline_root, working_tree, dirs_exist_ok=True)
+        for relative_path in sorted(BASELINE_SHA256):
+            source = baseline_root / relative_path
+            destination = working_tree / relative_path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, destination)
         result = subprocess.run(
             ["git", "apply", "-p0", "--check", str(patch_path.resolve())],
             cwd=working_tree,
@@ -120,6 +159,81 @@ class CaseIntegrityTests(unittest.TestCase):
                 r"baseline fixture reports\.py checksum mismatch",
             ):
                 validate_cases(case_root, baseline_root)
+
+    def test_missing_baseline_file_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            baseline_root = Path(temporary) / "baseline"
+            shutil.copytree(BASELINE_DIR, baseline_root)
+            (baseline_root / "reports.py").unlink()
+
+            self.assertIn("baseline fixture is missing reports.py", _validate_baseline(baseline_root))
+
+    def test_unexpected_baseline_file_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            baseline_root = Path(temporary) / "baseline"
+            shutil.copytree(BASELINE_DIR, baseline_root)
+            (baseline_root / "unexpected.txt").write_text("unexpected\n", encoding="utf-8")
+
+            self.assertIn("baseline fixture contains unexpected file unexpected.txt", _validate_baseline(baseline_root))
+
+    def test_unexpected_baseline_directory_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            baseline_root = Path(temporary) / "baseline"
+            shutil.copytree(BASELINE_DIR, baseline_root)
+            (baseline_root / "unexpected").mkdir()
+
+            self.assertIn("baseline fixture contains unexpected directory unexpected", _validate_baseline(baseline_root))
+
+    def test_baseline_symlink_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            baseline_root = Path(temporary) / "baseline"
+            shutil.copytree(BASELINE_DIR, baseline_root)
+            (baseline_root / "unexpected-link").symlink_to(baseline_root / "reports.py")
+
+            self.assertIn("baseline fixture contains symlink unexpected-link", _validate_baseline(baseline_root))
+
+    def test_patch_validation_copies_only_verified_baseline_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            baseline_root = Path(temporary) / "baseline"
+            shutil.copytree(BASELINE_DIR, baseline_root)
+            (baseline_root / "unexpected.txt").write_text("unexpected\n", encoding="utf-8")
+
+            with self.assertRaisesRegex(CaseValidationError, "unexpected file unexpected.txt"):
+                apply_case_patch("01", CASES_DIR / "01" / "change.patch", baseline_root)
+
+    def test_autocrlf_checkout_keeps_baseline_lf_and_validates(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repository = Path(temporary) / "checkout"
+            repository.mkdir()
+            subprocess.run(["git", "init", str(repository)], check=True, capture_output=True, text=True)
+            shutil.copy2(ROOT / ".gitattributes", repository / ".gitattributes")
+            shutil.copytree(BASELINE_DIR, repository / "tests" / "fixtures" / "pilot-base")
+            subprocess.run(["git", "-C", str(repository), "add", "."], check=True, capture_output=True, text=True)
+            subprocess.run(
+                ["git", "-C", str(repository), "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "fixture"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(repository), "config", "core.autocrlf", "true"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(repository), "checkout", "HEAD", "--", "tests/fixtures/pilot-base"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            checked_out_baseline = repository / "tests" / "fixtures" / "pilot-base"
+            for relative_path in BASELINE_SHA256:
+                content = (checked_out_baseline / relative_path).read_bytes()
+                self.assertNotIn(b"\r\n", content, relative_path)
+                self.assertIn(b"\n", content, relative_path)
+            self.assertEqual([], _validate_baseline(checked_out_baseline))
 
     def test_unexpected_case_directory_is_reported(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
