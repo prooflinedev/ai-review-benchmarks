@@ -29,3 +29,8 @@ Many reviewers offer free reviews, credits, or trials. Greptile lists a free Sta
 ## Submit your work
 
 Open a PR in your private working repository with your benchmark code, rerun instructions, coverage table, and a short report. Pick one result and take us from the commit and original review comment to the behavior you verified and the score you assigned. Explain one limitation that could change your conclusion. Give the hiring team read access to the PR and its evidence, and share the link through the application route for your role. [Proofline careers](https://proofline.sh/careers/)
+
+For a provider-neutral attempt ledger and deterministic coverage reports, use
+[the experiment run ledger](docs/experiment.md#benchmark-run-ledger). It records
+completed, quota, error, and unattempted outcomes, distinguishes raw attempts from
+unique comparison coverage, and requires no provider APIs, AWS or paid dependencies.
