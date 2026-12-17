@@ -12,3 +12,12 @@ python3 console.py archive
 ```
 
 Pass `--db PATH` before a command to choose a database. Scheduled times are Unix seconds. Schedulers can enqueue multiple reports for the same second. A worker invocation delivers all due jobs for its queue. History cursors are opaque integers and belong to their original query. The export command writes a CSV header followed by one record per delivery. Archive sends batches to a callback; the console prints one JSON array per request.
+## Running tests
+
+Run the report service unit tests from the repository root:
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+The tests use an in-memory SQLite database and Python's standard library. No additional test dependencies are required.
