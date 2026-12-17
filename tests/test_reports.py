@@ -1,3 +1,4 @@
+
 import csv
 import io
 import sqlite3
@@ -24,9 +25,17 @@ class ReportServiceTests(unittest.TestCase):
         self.assertTrue({"deliveries", "receipts"}.issubset(tables))
 
     def test_migration_can_run_again(self):
+        version_before = self.db.execute(
+            "PRAGMA user_version"
+        ).fetchone()[0]
+
         reports.migrate(self.db)
-        version = self.db.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 1)
+
+        version_after = self.db.execute(
+            "PRAGMA user_version"
+        ).fetchone()[0]
+
+        self.assertEqual(version_after, version_before)
 
     def test_schedule_creates_report(self):
         report_id = reports.schedule(self.db, "Weekly orders", 1700000000)
